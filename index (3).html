@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Focus-Flow · Gamified Pomodoro</title>
+
+<!-- Fonts: Sora for display, Inter for body copy, JetBrains Mono for numerals -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+<!-- Tailwind CSS (CDN, no build step) -->
+<script src="https://cdn.tailwindcss.com"></script>
+<!-- FontAwesome icons (CDN) -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+<script>
+  // Extend Tailwind's default theme with our lo-fi cosmos palette + type scale.
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          void:    '#0a0c12',
+          panel:   '#12151f',
+          panel2:  '#171b28',
+          hair:    'rgba(148,163,184,0.09)',
+          indigo:  { DEFAULT: '#6366f1', dim: '#4338ca' },
+          violet:  { DEFAULT: '#a78bfa', dim: '#7c3aed' },
+          gold:    { DEFAULT: '#fbbf24', dim: '#b45309' },
+          rose:    { DEFAULT: '#fb7185', dim: '#be123c' },
+          mist:    '#94a3b8',
+        },
+        fontFamily: {
+          display: ['Sora', 'sans-serif'],
+          body: ['Inter', 'sans-serif'],
+          mono: ['JetBrains Mono', 'monospace'],
+        },
+        boxShadow: {
+          glow: '0 0 40px -8px rgba(167,139,250,0.35)',
+          goldglow: '0 0 24px -4px rgba(251,191,36,0.45)',
+        }
+      }
+    }
+  }
+</script>
+
+<style>
+  /* ---------- Base atmosphere ---------- */
+  html, body { background: #0a0c12; }
+  body {
+    font-family: 'Inter', sans-serif;
+    color: #e2e8f0;
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 70% 50% at 15% -10%, rgba(99,102,241,0.16), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 100% 0%, rgba(167,139,250,0.12), transparent 60%),
+      radial-gradient(ellipse 80% 60% at 50% 120%, rgba(76,29,149,0.14), transparent 60%),
+      #0a0c12;
+    background-attachment: fixed;
+  }
+  .font-display { font-family: 'Sora', sans-serif; }
+  .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+  /* ---------- Custom scrollbar ---------- */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2a2f40; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a4053; }
+
+  /* ---------- Glass panel ---------- */
+  .glass {
+    background: linear-gradient(160deg, rgba(23,27,40,0.9), rgba(18,21,31,0.85));
+    border: 1px solid rgba(148,163,184,0.09);
+    backdrop-filter: blur(14px);
+  }
+
+  /* ---------- Focus ring accessibility ---------- */
+  button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* ---------- Coin spin ---------- */
+  @keyframes coinspin { 0% { transform: rotateY(0deg); } 100% { transform: rotateY(360deg); } }
+  .coin-spin { animation: coinspin 2.6s linear infinite; transform-style: preserve-3d; }
+
+  /* ---------- Gold pulse when gained ---------- */
+  @keyframes flashgain { 0% { transform: scale(1); } 30% { transform: scale(1.35); color: #fde68a; } 100% { transform: scale(1); } }
+  .flash-gain { animation: flashgain 0.5s ease-out; }
+
+  /* ---------- XP bar shimmer ---------- */
+  @keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
+  .xp-shimmer::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.25), transparent);
+    background-size: 200px 100%; background-repeat: no-repeat;
+    animation: shimmer 2.2s infinite;
+  }
+
+  /* ---------- Desk buddy bobbing ---------- */
+  @keyframes bob { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
+  #petGroup { animation: bob 3.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  #petGroup[data-mood="studying"] { animation-duration: 1.9s; }
+  #petGroup[data-mood="sad"] { animation: none; }
+
+  /* ---------- Aura pulse tied to session state ---------- */
+  @keyframes auraPulse { 0%,100% { opacity: 0.35; r: 108; } 50% { opacity: 0.6; r: 118; } }
+  #petAura { animation: auraPulse 2.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  .aura-focus #petAura { stroke: #a78bfa; }
+  .aura-break #petAura { stroke: #38bdf8; }
+  .aura-idle #petAura { stroke: #6366f1; opacity: 0.18; animation-play-state: paused; }
+  .aura-hardcore #petAura { stroke: #fb7185; animation-duration: 0.6s; }
+
+  /* ---------- Lamp glow ---------- */
+  #lampGlow { transition: opacity 0.6s ease; opacity: 0.35; }
+  .studying #lampGlow { opacity: 0.85; }
+
+  /* ---------- Eye blink mechanics ---------- */
+  .eyes-open, .eyes-closed, .eyes-sad { transition: opacity 0.08s linear; }
+  #petGroup[data-mood="idle"] .eyes-open { opacity: 0; }
+  #petGroup[data-mood="idle"] .eyes-closed { opacity: 1; }
+  #petGroup[data-mood="idle"] .eyes-sad { opacity: 0; }
+
+  #petGroup[data-mood="studying"] .eyes-open { opacity: 1; }
+  #petGroup[data-mood="studying"] .eyes-closed { opacity: 0; }
+  #petGroup[data-mood="studying"] .eyes-sad { opacity: 0; }
+  #petGroup[data-mood="studying"].blinking .eyes-open { opacity: 0; }
+  #petGroup[data-mood="studying"].blinking .eyes-closed { opacity: 1; }
+
+  #petGroup[data-mood="sad"] .eyes-open { opacity: 0; }
+  #petGroup[data-mood="sad"] .eyes-closed { opacity: 0; }
+  #petGroup[data-mood="sad"] .eyes-sad { opacity: 1; }
+
+  .mouth-happy, .mouth-sleep, .mouth-sad { transition: opacity 0.2s linear; }
+  #petGroup[data-mood="idle"] .mouth-happy { opacity: 0; }
+  #petGroup[data-mood="idle"] .mouth-sleep { opacity: 1; }
+  #petGroup[data-mood="idle"] .mouth-sad { opacity: 0; }
+  #petGroup[data-mood="studying"] .mouth-happy { opacity: 1; }
+  #petGroup[data-mood="studying"] .mouth-sleep { opacity: 0; }
+  #petGroup[data-mood="studying"] .mouth-sad { opacity: 0; }
+  #petGroup[data-mood="sad"] .mouth-happy { opacity: 0; }
+  #petGroup[data-mood="sad"] .mouth-sleep { opacity: 0; }
+  #petGroup[data-mood="sad"] .mouth-sad { opacity: 1; }
+
+  #zzz { transition: opacity 0.3s; }
+  #petGroup[data-mood="idle"] #zzz { opacity: 1; }
+  #petGroup:not([data-mood="idle"]) #zzz { opacity: 0; }
+  @keyframes floatZ { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-18px); opacity: 0; } }
+  #zzz text { animation: floatZ 2.6s ease-in infinite; transform-box: fill-box; }
+  #zzz text:nth-child(2) { animation-delay: 0.6s; }
+  #zzz text:nth-child(3) { animation-delay: 1.2s; }
+
+  #sparkles { transition: opacity 0.3s; opacity: 0; }
+  #petGroup[data-mood="studying"] #sparkles { opacity: 1; }
+  @keyframes twinkle { 0%,100% { opacity: 0.2; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+  #sparkles polygon { animation: twinkle 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  #sparkles polygon:nth-child(2) { animation-delay: 0.5s; }
+
+  #tears { transition: opacity 0.3s; opacity: 0; }
+  #petGroup[data-mood="sad"] #tears { opacity: 1; }
+  @keyframes drip { 0% { transform: translateY(0); opacity: 0.9; } 100% { transform: translateY(14px); opacity: 0; } }
+  #tears ellipse { animation: drip 1.1s ease-in infinite; transform-box: fill-box; }
+
+  /* ---------- Accessory layers hidden until equipped ---------- */
+  .accessory { display: none; }
+
+  /* ---------- Modal fade/scale ---------- */
+  .modal-enter { animation: modalIn 0.25s ease-out; }
+  @keyframes modalIn { from { opacity: 0; transform: scale(0.92) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
+  /* ---------- Radial timer ring ---------- */
+  #ringProgress { transition: stroke-dashoffset 1s linear, stroke 0.4s ease; }
+
+  /* ---------- Tab underline ---------- */
+  .tab-btn { position: relative; }
+  .tab-btn.active { color: #e2e8f0; }
+  .tab-btn.active::after {
+    content: ''; position: absolute; left: 10%; right: 10%; bottom: -9px; height: 2px;
+    background: linear-gradient(90deg, #6366f1, #a78bfa);
+    border-radius: 2px;
+  }
+
+  /* ---------- Toast ---------- */
+  #toast { transition: opacity 0.35s ease, transform 0.35s ease; }
+
+  /* ---------- Reduced motion ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+  }
+
+  /* ---------- Small toggle switch ---------- */
+  .toggle-track { transition: background 0.2s ease; }
+  .toggle-dot { transition: transform 0.2s ease; }
+  input:checked + .toggle-track { background: #6366f1; }
+  input:checked + .toggle-track .toggle-dot { transform: translateX(18px); }
+
+  /* item card hover */
+  .item-card { transition: transform 0.15s ease, border-color 0.15s ease; }
+  .item-card:hover { transform: translateY(-2px); border-color: rgba(167,139,250,0.4); }
+</style>
+</head>
+
+<body class="antialiased">
+
+<!-- ============================================================ -->
+<!-- HEADER                                                        -->
+<!-- ============================================================ -->
+<header class="sticky top-0 z-30 glass border-b border-white/5">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo to-violet flex items-center justify-center shadow-glow">
+        <i class="fa-solid fa-mug-hot text-sm text-white"></i>
+      </div>
+      <div>
+        <h1 class="font-display font-bold text-lg leading-none tracking-tight">Focus-Flow</h1>
+        <p class="text-[11px] text-mist leading-none mt-0.5">lo-fi productivity RPG</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-3 sm:gap-5">
+      <!-- Level badge -->
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-full bg-panel2 border border-indigo/40 flex items-center justify-center font-mono text-xs font-bold text-violet">
+          <span id="levelBadge">1</span>
+        </div>
+        <div class="hidden sm:block w-32">
+          <div class="flex justify-between text-[10px] text-mist mb-0.5">
+            <span>XP</span>
+            <span id="xpLabel" class="font-mono">0/100</span>
+          </div>
+          <div class="h-2 rounded-full bg-panel2 overflow-hidden relative">
+            <div id="xpBar" class="xp-shimmer relative h-full bg-gradient-to-r from-indigo to-violet rounded-full" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gold counter -->
+      <div class="flex items-center gap-1.5 bg-panel2 border border-gold/20 rounded-full pl-2 pr-3 py-1.5">
+        <div class="coin-spin w-4 h-4 rounded-full bg-gradient-to-br from-gold to-gold-dim flex items-center justify-center shadow-goldglow">
+          <i class="fa-solid fa-coins text-[8px] text-amber-900"></i>
+        </div>
+        <span id="goldCount" class="font-mono text-sm font-bold text-gold">50</span>
+      </div>
+
+      <!-- Streak -->
+      <div class="hidden md:flex items-center gap-1.5 text-mist text-xs">
+        <i class="fa-solid fa-fire text-orange-400"></i>
+        <span id="streakCount" class="font-mono">0</span>
+      </div>
+    </div>
+  </div>
+  <!-- mobile xp bar -->
+  <div class="sm:hidden px-4 pb-2 -mt-1">
+    <div class="flex justify-between text-[10px] text-mist mb-0.5">
+      <span>XP</span><span id="xpLabelMobile" class="font-mono">0/100</span>
+    </div>
+    <div class="h-2 rounded-full bg-panel2 overflow-hidden">
+      <div id="xpBarMobile" class="h-full bg-gradient-to-r from-indigo to-violet rounded-full" style="width:0%"></div>
+    </div>
+  </div>
+</header>
+
+<!-- ============================================================ -->
+<!-- MAIN                                                          -->
+<!-- ============================================================ -->
+<main class="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+    <!-- ============= LEFT: THE ROOM / DESK BUDDY ============= -->
+    <section class="glass rounded-2xl p-5 flex flex-col" id="roomPanel">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-display font-semibold text-sm text-mist tracking-wide uppercase">Your Room</h2>
+        <span id="petMoodLabel" class="text-xs font-mono px-2 py-1 rounded-full bg-panel2 text-violet border border-violet/20">resting</span>
+      </div>
+
+      <div class="flex-1 flex items-center justify-center relative aura-idle" id="auraWrapper">
+        <!-- Scene SVG: room background + desk buddy, all inline so accessories can be toggled instantly -->
+        <svg viewBox="0 0 400 380" class="w-full max-w-sm select-none" id="sceneSvg" aria-label="Your desk buddy's room">
+          <defs>
+            <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#312e81"/>
+              <stop offset="100%" stop-color="#1e1b4b"/>
+            </linearGradient>
+            <linearGradient id="deskGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#3f2d1f"/>
+              <stop offset="100%" stop-color="#241811"/>
+            </linearGradient>
+            <radialGradient id="lampGradFill" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fde68a" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="#fde68a" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="slimeGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#a78bfa"/>
+              <stop offset="100%" stop-color="#6366f1"/>
+            </linearGradient>
+            <radialGradient id="auraGrad" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.5"/>
+              <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+
+          <!-- Window -->
+          <rect x="24" y="24" width="120" height="92" rx="10" fill="url(#skyGrad)" stroke="#4c1d95" stroke-width="4"/>
+          <circle cx="118" cy="48" r="10" fill="#fef3c7" opacity="0.85"/>
+          <circle cx="52" cy="80" r="1.6" fill="#e0e7ff"/>
+          <circle cx="70" cy="55" r="1.2" fill="#e0e7ff"/>
+          <circle cx="95" cy="95" r="1.4" fill="#e0e7ff"/>
+          <circle cx="60" cy="100" r="1" fill="#e0e7ff"/>
+
+          <!-- Lamp -->
+          <g id="lampGroup">
+            <line x1="352" y1="150" x2="352" y2="60" stroke="#4b5563" stroke-width="3" stroke-linecap="round"/>
+            <path d="M330,60 L374,60 L364,36 L340,36 Z" fill="#94a3b8"/>
+            <circle id="lampGlow" cx="352" cy="70" r="46" fill="url(#lampGradFill)"/>
+          </g>
+
+          <!-- Plant -->
+          <g id="plantGroup" transform="translate(46,270)">
+            <rect x="-14" y="20" width="28" height="26" rx="4" fill="#7c3aed" opacity="0.5"/>
+            <path d="M0,20 C-4,0 -20,-6 -26,-22 C-8,-20 0,-4 0,20 Z" fill="#34d399" opacity="0.85"/>
+            <path d="M0,20 C4,-2 20,-10 28,-26 C10,-22 2,-6 0,20 Z" fill="#10b981" opacity="0.85"/>
+            <path d="M0,20 C0,-4 0,-16 0,-30 C-2,-14 -2,-2 0,20 Z" fill="#6ee7b7" opacity="0.9"/>
+          </g>
+
+          <!-- Rug -->
+          <ellipse cx="205" cy="300" rx="150" ry="18" fill="#4338ca" opacity="0.18"/>
+
+          <!-- Desk -->
+          <rect x="0" y="330" width="400" height="50" fill="url(#deskGrad)"/>
+          <rect x="0" y="330" width="400" height="4" fill="#5b3a26"/>
+
+          <!-- ===================== DESK BUDDY ===================== -->
+          <g id="petGroup" data-mood="idle">
+            <!-- Aura ring synced to session state -->
+            <circle id="petAura" cx="200" cy="225" r="108" fill="none" stroke="#6366f1" stroke-width="3" opacity="0.25"/>
+
+            <!-- shadow -->
+            <ellipse cx="200" cy="300" rx="70" ry="10" fill="#000" opacity="0.35"/>
+
+            <!-- Body -->
+            <path d="M200,150 C255,150 292,192 292,240 C292,285 250,308 200,308 C150,308 108,285 108,240 C108,192 145,150 200,150 Z"
+                  fill="url(#slimeGrad)" stroke="#4338ca" stroke-width="2"/>
+            <!-- shine -->
+            <ellipse cx="165" cy="195" rx="22" ry="14" fill="#ffffff" opacity="0.25"/>
+
+            <!-- Eyes: open (studying) -->
+            <g class="eyes-open">
+              <ellipse cx="172" cy="235" rx="14" ry="17" fill="#0f172a"/>
+              <ellipse cx="228" cy="235" rx="14" ry="17" fill="#0f172a"/>
+              <circle cx="176" cy="230" r="4" fill="#fff"/>
+              <circle cx="232" cy="230" r="4" fill="#fff"/>
+            </g>
+            <!-- Eyes: closed (resting / blink) -->
+            <g class="eyes-closed" stroke="#0f172a" stroke-width="4" stroke-linecap="round" fill="none">
+              <path d="M160,235 Q172,244 184,235"/>
+              <path d="M216,235 Q228,244 240,235"/>
+            </g>
+            <!-- Eyes: sad -->
+            <g class="eyes-sad" stroke="#0f172a" stroke-width="4" stroke-linecap="round" fill="none">
+              <path d="M162,240 Q172,230 184,240"/>
+              <path d="M216,240 Q228,230 238,240"/>
+            </g>
+
+            <!-- Tears -->
+            <g id="tears">
+              <ellipse cx="164" cy="252" rx="4" ry="7" fill="#38bdf8"/>
+              <ellipse cx="236" cy="252" rx="4" ry="7" fill="#38bdf8"/>
+            </g>
+
+            <!-- Mouths -->
+            <path class="mouth-happy" d="M180,262 Q200,278 220,262" stroke="#0f172a" stroke-width="4" fill="none" stroke-linecap="round"/>
+            <path class="mouth-sleep" d="M188,264 Q200,260 212,264" stroke="#0f172a" stroke-width="4" fill="none" stroke-linecap="round"/>
+            <path class="mouth-sad" d="M182,270 Q200,256 218,270" stroke="#0f172a" stroke-width="4" fill="none" stroke-linecap="round"/>
+
+            <!-- Zzz (idle) -->
+            <g id="zzz" font-family="Sora, sans-serif" font-weight="700" fill="#c7d2fe">
+              <text x="248" y="180" font-size="16">Z</text>
+              <text x="262" y="164" font-size="13">z</text>
+              <text x="273" y="150" font-size="10">z</text>
+            </g>
+
+            <!-- Sparkles (studying) -->
+            <g id="sparkles" fill="#fde68a">
+              <polygon points="120,175 124,185 134,185 126,192 129,202 120,196 111,202 114,192 106,185 116,185"/>
+              <polygon points="270,190 273,198 281,198 275,203 277,211 270,206 263,211 265,203 259,198 267,198"/>
+            </g>
+
+            <!-- ============ ACCESSORY LAYERS (toggled by JS) ============ -->
+            <g id="acc-crown" class="accessory">
+              <polygon points="160,150 180,120 200,140 220,120 240,150" fill="#fbbf24" stroke="#b45309" stroke-width="2"/>
+              <circle cx="180" cy="122" r="4" fill="#fb7185"/>
+              <circle cx="200" cy="140" r="4" fill="#38bdf8"/>
+              <circle cx="220" cy="122" r="4" fill="#fb7185"/>
+              <rect x="158" y="148" width="84" height="10" rx="3" fill="#fbbf24" stroke="#b45309" stroke-width="2"/>
+            </g>
+
+            <g id="acc-wizardHat" class="accessory">
+              <path d="M200,90 L242,158 C220,150 180,150 158,158 Z" fill="#7c3aed" stroke="#4c1d95" stroke-width="2"/>
+              <ellipse cx="200" cy="158" rx="46" ry="10" fill="#7c3aed" stroke="#4c1d95" stroke-width="2"/>
+              <polygon points="196,110 200,98 205,111 217,113 206,120 209,132 198,125 187,132 190,119 179,112" fill="#fde68a"/>
+            </g>
+
+            <g id="acc-sunglasses" class="accessory">
+              <rect x="152" y="224" width="42" height="22" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+              <rect x="206" y="224" width="42" height="22" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+              <rect x="194" y="232" width="12" height="4" fill="#1e293b"/>
+              <path d="M152,232 L138,228" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+              <path d="M248,232 L262,228" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <p class="text-center text-xs text-mist mt-1">Dress up your buddy from the <button class="text-violet underline underline-offset-2" onclick="switchTab('closet')">Closet</button></p>
+    </section>
+
+    <!-- ============= RIGHT: TIMER ============= -->
+    <section class="glass rounded-2xl p-5 flex flex-col items-center">
+      <div class="w-full flex items-center justify-between mb-4">
+        <h2 class="font-display font-semibold text-sm text-mist tracking-wide uppercase">Session</h2>
+        <div class="flex items-center gap-1.5 bg-panel2 rounded-full p-1 text-xs">
+          <button id="modeFocusBtn" onclick="setMode('focus')" class="px-3 py-1 rounded-full font-medium transition">Focus</button>
+          <button id="modeBreakBtn" onclick="setMode('break')" class="px-3 py-1 rounded-full font-medium transition">Break</button>
+        </div>
+      </div>
+
+      <!-- Radial Timer -->
+      <div class="relative w-64 h-64 flex items-center justify-center">
+        <svg viewBox="0 0 220 220" class="w-full h-full -rotate-90">
+          <circle cx="110" cy="110" r="96" fill="none" stroke="#171b28" stroke-width="14"/>
+          <circle id="ringProgress" cx="110" cy="110" r="96" fill="none" stroke="#a78bfa" stroke-width="14"
+                  stroke-linecap="round" stroke-dasharray="603.19" stroke-dashoffset="0"/>
+        </svg>
+        <div class="absolute inset-0 flex flex-col items-center justify-center">
+          <span id="timeDisplay" class="font-mono text-5xl font-bold tracking-tight">25:00</span>
+          <span id="modeLabel" class="text-xs text-mist mt-1 uppercase tracking-widest">Focus Session</span>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex items-center gap-3 mt-6">
+        <button id="startPauseBtn" onclick="toggleStartPause()"
+          class="px-6 py-3 rounded-xl bg-gradient-to-br from-indigo to-violet font-display font-semibold text-sm shadow-glow hover:brightness-110 active:scale-95 transition flex items-center gap-2">
+          <i class="fa-solid fa-play" id="startPauseIcon"></i>
+          <span id="startPauseLabel">Start</span>
+        </button>
+        <button onclick="resetTimer()" title="Reset timer"
+          class="w-11 h-11 rounded-xl bg-panel2 border border-white/5 hover:border-white/15 flex items-center justify-center transition active:scale-95">
+          <i class="fa-solid fa-rotate-left text-mist"></i>
+        </button>
+      </div>
+
+      <!-- Hardcore toggle -->
+      <div class="w-full mt-6 pt-4 border-t border-white/5 flex items-center justify-between">
+        <div>
+          <p class="text-sm font-medium flex items-center gap-1.5"><i class="fa-solid fa-shield-halved text-rose"></i> Hardcore Mode</p>
+          <p class="text-[11px] text-mist">Leaving the tab mid-focus costs Gold &amp; XP</p>
+        </div>
+        <label class="inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="hardcoreToggle" class="sr-only" onchange="setHardcore(this.checked)">
+          <span class="toggle-track w-10 h-6 bg-panel2 rounded-full relative inline-block border border-white/10">
+            <span class="toggle-dot absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow"></span>
+          </span>
+        </label>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- BOTTOM TABBED PANEL                                           -->
+  <!-- ============================================================ -->
+  <section class="glass rounded-2xl mt-5 overflow-hidden">
+    <nav class="flex items-center gap-6 px-5 pt-4 border-b border-white/5 text-sm text-mist overflow-x-auto">
+      <button class="tab-btn active pb-3 whitespace-nowrap" data-tab="shop" onclick="switchTab('shop')"><i class="fa-solid fa-store mr-1.5"></i>Shop</button>
+      <button class="tab-btn pb-3 whitespace-nowrap" data-tab="closet" onclick="switchTab('closet')"><i class="fa-solid fa-shirt mr-1.5"></i>Your Closet</button>
+      <button class="tab-btn pb-3 whitespace-nowrap" data-tab="stats" onclick="switchTab('stats')"><i class="fa-solid fa-chart-line mr-1.5"></i>Stats &amp; Achievements</button>
+      <button class="tab-btn pb-3 whitespace-nowrap" data-tab="settings" onclick="switchTab('settings')"><i class="fa-solid fa-gear mr-1.5"></i>Settings</button>
+    </nav>
+
+    <!-- SHOP -->
+    <div id="tab-shop" class="p-5">
+      <p class="text-xs text-mist mb-4">Spend the Gold you earn from focused minutes on accessories for your desk buddy.</p>
+      <div id="shopGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+    </div>
+
+    <!-- CLOSET -->
+    <div id="tab-closet" class="p-5 hidden">
+      <p class="text-xs text-mist mb-4">Equip anything you own — changes apply to your buddy instantly.</p>
+      <div id="closetGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+      <p id="closetEmpty" class="text-sm text-mist hidden">Your closet is empty. Visit the Shop to buy your first item!</p>
+    </div>
+
+    <!-- STATS -->
+    <div id="tab-stats" class="p-5 hidden">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+        <div class="bg-panel2 rounded-xl p-4 text-center">
+          <p class="font-mono text-2xl font-bold text-violet" id="statLevel">1</p>
+          <p class="text-[11px] text-mist mt-1 uppercase tracking-wide">Level</p>
+        </div>
+        <div class="bg-panel2 rounded-xl p-4 text-center">
+          <p class="font-mono text-2xl font-bold text-gold" id="statMinutes">0</p>
+          <p class="text-[11px] text-mist mt-1 uppercase tracking-wide">Focused Minutes</p>
+        </div>
+        <div class="bg-panel2 rounded-xl p-4 text-center">
+          <p class="font-mono text-2xl font-bold text-orange-400" id="statStreak">0</p>
+          <p class="text-[11px] text-mist mt-1 uppercase tracking-wide">Session Streak</p>
+        </div>
+        <div class="bg-panel2 rounded-xl p-4 text-center">
+          <p class="font-mono text-2xl font-bold text-emerald-400" id="statSessions">0</p>
+          <p class="text-[11px] text-mist mt-1 uppercase tracking-wide">Sessions Done</p>
+        </div>
+      </div>
+      <h3 class="font-display font-semibold text-sm text-mist uppercase tracking-wide mb-3">Achievements</h3>
+      <div id="achievementsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div id="tab-settings" class="p-5 hidden">
+      <div class="max-w-md space-y-5">
+        <div>
+          <label class="text-sm font-medium block mb-1.5">Focus length (minutes)</label>
+          <input id="focusMinutesInput" type="number" min="1" max="120" class="w-full bg-panel2 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono" onchange="updateDurations()">
+        </div>
+        <div>
+          <label class="text-sm font-medium block mb-1.5">Break length (minutes)</label>
+          <input id="breakMinutesInput" type="number" min="1" max="60" class="w-full bg-panel2 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono" onchange="updateDurations()">
+        </div>
+        <div class="flex items-center justify-between bg-panel2 rounded-lg px-3 py-2.5">
+          <div>
+            <p class="text-sm font-medium flex items-center gap-1.5"><i class="fa-solid fa-shield-halved text-rose"></i> Hardcore Mode</p>
+          </div>
+          <label class="inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="hardcoreToggleSettings" class="sr-only" onchange="setHardcore(this.checked)">
+            <span class="toggle-track w-10 h-6 bg-panel2 rounded-full relative inline-block border border-white/10">
+              <span class="toggle-dot absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow"></span>
+            </span>
+          </label>
+        </div>
+        <button onclick="confirmResetProgress()" class="w-full py-2.5 rounded-lg bg-rose/10 border border-rose/30 text-rose text-sm font-medium hover:bg-rose/20 transition">
+          <i class="fa-solid fa-trash mr-1.5"></i>Reset All Progress
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <p class="text-center text-[11px] text-mist/70 mt-6">Progress saves automatically to this browser.</p>
+</main>
+
+<!-- ============================================================ -->
+<!-- LEVEL UP MODAL                                                -->
+<!-- ============================================================ -->
+<div id="levelUpModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+  <div class="modal-enter glass rounded-2xl p-8 max-w-sm w-full text-center border border-violet/30 shadow-glow">
+    <div class="w-20 h-20 mx-auto rounded-full bg-gradient-to-br from-indigo to-violet flex items-center justify-center mb-4 shadow-glow">
+      <i class="fa-solid fa-star text-3xl text-white"></i>
+    </div>
+    <h3 class="font-display text-2xl font-bold mb-1">Level Up!</h3>
+    <p class="text-mist text-sm mb-4">Your focus is paying off. You've reached</p>
+    <p class="font-mono text-4xl font-bold text-violet mb-6">Level <span id="levelUpNumber">2</span></p>
+    <button onclick="closeModal('levelUpModal')" class="px-6 py-2.5 rounded-xl bg-gradient-to-br from-indigo to-violet font-display font-semibold text-sm hover:brightness-110 transition">Keep Going</button>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- HARDCORE VIOLATION MODAL                                      -->
+<!-- ============================================================ -->
+<div id="hardcoreModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+  <div class="modal-enter glass rounded-2xl p-8 max-w-sm w-full text-center border border-rose/40">
+    <div class="w-20 h-20 mx-auto rounded-full bg-rose/20 border border-rose/40 flex items-center justify-center mb-4">
+      <i class="fa-solid fa-triangle-exclamation text-3xl text-rose"></i>
+    </div>
+    <h3 class="font-display text-2xl font-bold mb-1 text-rose">Focus Broken!</h3>
+    <p class="text-mist text-sm mb-4">You left the tab during a Hardcore session. Your buddy is heartbroken.</p>
+    <p class="font-mono text-lg font-bold text-rose mb-6">-10 Gold &nbsp;·&nbsp; -5 XP</p>
+    <button onclick="closeModal('hardcoreModal')" class="px-6 py-2.5 rounded-xl bg-rose/20 border border-rose/40 font-display font-semibold text-sm hover:bg-rose/30 transition">I'll Do Better</button>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 opacity-0 pointer-events-none">
+  <div class="glass rounded-full px-5 py-2.5 text-sm font-medium border border-white/10 shadow-lg flex items-center gap-2">
+    <i class="fa-solid fa-circle-check text-emerald-400"></i>
+    <span id="toastMsg">Saved</span>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- DEV PANEL (hidden by default, toggled via floating button)   -->
+<!-- ============================================================ -->
+<button id="devToggleBtn" onclick="toggleDevPanel()" title="Dev tools"
+  class="fixed bottom-4 right-4 z-40 w-10 h-10 rounded-full bg-panel2 border border-white/10 text-mist hover:text-violet flex items-center justify-center transition opacity-40 hover:opacity-100">
+  <i class="fa-solid fa-flask"></i>
+</button>
+<div id="devPanel" class="fixed bottom-16 right-4 z-40 hidden glass rounded-xl p-4 w-56 space-y-2 border border-violet/20">
+  <p class="text-xs font-display font-semibold text-mist uppercase tracking-wide mb-1">Dev Tools</p>
+  <button onclick="devAddGold()" class="w-full text-left text-xs px-3 py-2 rounded-lg bg-panel2 hover:bg-white/5 transition"><i class="fa-solid fa-coins text-gold mr-1.5"></i>Add 50 Gold</button>
+  <button onclick="devAddXP()" class="w-full text-left text-xs px-3 py-2 rounded-lg bg-panel2 hover:bg-white/5 transition"><i class="fa-solid fa-bolt text-violet mr-1.5"></i>Add 50 XP</button>
+  <button onclick="devFastForward()" class="w-full text-left text-xs px-3 py-2 rounded-lg bg-panel2 hover:bg-white/5 transition"><i class="fa-solid fa-forward text-sky-400 mr-1.5"></i>Fast Forward Timer</button>
+  <button onclick="confirmResetProgress()" class="w-full text-left text-xs px-3 py-2 rounded-lg bg-rose/10 text-rose hover:bg-rose/20 transition"><i class="fa-solid fa-trash mr-1.5"></i>Reset Progress</button>
+</div>
+
+<script>
+/* =====================================================================
+   FOCUS-FLOW · main application script
+   Vanilla JS. No frameworks. State persists to localStorage.
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   1. STATE MANAGEMENT
+   --------------------------------------------------------------------- */
+const STORAGE_KEY = 'focusflow_state_v1';
+
+const SHOP_ITEMS = [
+  { id: 'wizardHat',  name: 'Wizard Hat',      cost: 30, icon: 'fa-hat-wizard' },
+  { id: 'sunglasses', name: 'Cool Sunglasses', cost: 20, icon: 'fa-glasses' },
+  { id: 'crown',      name: 'Golden Crown',    cost: 80, icon: 'fa-crown' },
+];
+
+const ACHIEVEMENTS = [
+  { id: 'first_focus', name: 'First Steps',    desc: 'Complete your first focus session.', icon: 'fa-shoe-prints', check: s => s.sessionsCompleted >= 1 },
+  { id: 'hour_focused', name: 'Focused Hour',   desc: 'Accumulate 60 focused minutes.',      icon: 'fa-hourglass-half', check: s => s.totalFocusedMinutes >= 60 },
+  { id: 'streak5',     name: 'On a Roll',       desc: 'Reach a 5-session streak.',           icon: 'fa-fire', check: s => s.currentStreak >= 5 },
+  { id: 'level5',      name: 'Seasoned',        desc: 'Reach Level 5.',                      icon: 'fa-ranking-star', check: s => s.level >= 5 },
+  { id: 'rich',        name: 'Gilded',          desc: 'Hold 100 Gold at once.',               icon: 'fa-sack-dollar', check: s => s.gold >= 100 },
+  { id: 'stylish',     name: 'Best Dressed',    desc: 'Own every wardrobe item.',             icon: 'fa-shirt', check: s => Object.values(s.inventory).every(i => i.owned) },
+];
+
+function defaultState() {
+  return {
+    level: 1,
+    xp: 0,
+    xpToNextLevel: 100,
+    gold: 50,
+    currentStreak: 0,
+    totalFocusedMinutes: 0,
+    sessionsCompleted: 0,
+    inventory: {
+      wizardHat:  { owned: false, equipped: false },
+      sunglasses: { owned: false, equipped: false },
+      crown:      { owned: false, equipped: false },
+    },
+    settings: {
+      focusMinutes: 25,
+      breakMinutes: 5,
+      hardcoreMode: false,
+    },
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultState();
+    const parsed = JSON.parse(raw);
+    // Merge with defaults so new fields introduced later never crash old saves.
+    const base = defaultState();
+    return {
+      ...base, ...parsed,
+      inventory: { ...base.inventory, ...(parsed.inventory || {}) },
+      settings: { ...base.settings, ...(parsed.settings || {}) },
+    };
+  } catch (e) {
+    console.warn('Failed to load save, starting fresh.', e);
+    return defaultState();
+  }
+}
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+let state = loadState();
+
+/* ---------------------------------------------------------------------
+   2. TIMER ENGINE
+   --------------------------------------------------------------------- */
+let mode = 'focus';            // 'focus' | 'break'
+let isRunning = false;
+let secondsLeft = state.settings.focusMinutes * 60;
+let timerInterval = null;
+let focusSecondAccumulator = 0; // counts up to 60 during focus mode to award 1 xp/gold per real minute
+const RING_CIRCUMFERENCE = 2 * Math.PI * 96; // matches r=96 on the SVG ring
+
+function totalSecondsForMode(m) {
+  return (m === 'focus' ? state.settings.focusMinutes : state.settings.breakMinutes) * 60;
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60).toString().padStart(2, '0');
+  const s = Math.floor(sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function updateRing() {
+  const total = totalSecondsForMode(mode);
+  const fraction = total > 0 ? secondsLeft / total : 0;
+  const offset = RING_CIRCUMFERENCE * (1 - fraction);
+  const ring = document.getElementById('ringProgress');
+  ring.style.strokeDasharray = RING_CIRCUMFERENCE;
+  ring.style.strokeDashoffset = offset;
+  ring.style.stroke = mode === 'focus' ? '#a78bfa' : '#38bdf8';
+}
+
+function renderTimer() {
+  document.getElementById('timeDisplay').textContent = formatTime(secondsLeft);
+  document.getElementById('modeLabel').textContent = mode === 'focus' ? 'Focus Session' : 'Break';
+  updateRing();
+
+  const focusBtn = document.getElementById('modeFocusBtn');
+  const breakBtn = document.getElementById('modeBreakBtn');
+  focusBtn.className = 'px-3 py-1 rounded-full font-medium transition ' + (mode === 'focus' ? 'bg-gradient-to-br from-indigo to-violet text-white' : 'text-mist hover:text-white');
+  breakBtn.className = 'px-3 py-1 rounded-full font-medium transition ' + (mode === 'break' ? 'bg-gradient-to-br from-sky-500 to-indigo text-white' : 'text-mist hover:text-white');
+
+  const icon = document.getElementById('startPauseIcon');
+  const label = document.getElementById('startPauseLabel');
+  icon.className = isRunning ? 'fa-solid fa-pause' : 'fa-solid fa-play';
+  label.textContent = isRunning ? 'Pause' : 'Start';
+
+  // Aura wrapper reflects session state.
+  const aura = document.getElementById('auraWrapper');
+  aura.classList.remove('aura-focus', 'aura-break', 'aura-idle', 'aura-hardcore');
+  if (!isRunning) aura.classList.add('aura-idle');
+  else aura.classList.add(mode === 'focus' ? 'aura-focus' : 'aura-break');
+}
+
+function setMode(newMode) {
+  if (isRunning) return; // don't allow switching mid-run; use reset first
+  mode = newMode;
+  secondsLeft = totalSecondsForMode(mode);
+  setPetMood('idle');
+  renderTimer();
+}
+
+function toggleStartPause() {
+  isRunning ? pauseTimer() : startTimer();
+}
+
+function startTimer() {
+  initAudioIfNeeded();
+  isRunning = true;
+  document.getElementById('roomPanel').classList.toggle('studying', mode === 'focus');
+  setPetMood(mode === 'focus' ? 'studying' : 'idle');
+  clearInterval(timerInterval);
+  timerInterval = setInterval(tick, 1000);
+  renderTimer();
+}
+
+function pauseTimer() {
+  isRunning = false;
+  clearInterval(timerInterval);
+  document.getElementById('roomPanel').classList.remove('studying');
+  setPetMood('idle');
+  renderTimer();
+}
+
+function resetTimer() {
+  pauseTimer();
+  secondsLeft = totalSecondsForMode(mode);
+  focusSecondAccumulator = 0;
+  renderTimer();
+}
+
+function tick() {
+  secondsLeft--;
+
+  if (mode === 'focus') {
+    focusSecondAccumulator++;
+    if (focusSecondAccumulator >= 60) {
+      focusSecondAccumulator = 0;
+      awardFocusMinute();
+    }
+  }
+
+  if (secondsLeft <= 0) {
+    completeSession();
+    return;
+  }
+  renderTimer();
+}
+
+function completeSession() {
+  clearInterval(timerInterval);
+  isRunning = false;
+  playChime();
+  document.getElementById('roomPanel').classList.remove('studying');
+
+  if (mode === 'focus') {
+    state.sessionsCompleted++;
+    state.currentStreak++;
+    saveState();
+    showToast('Focus session complete! Break time \u2615');
+    mode = 'break';
+  } else {
+    showToast('Break\'s over. Ready for another round?');
+    mode = 'focus';
+  }
+  secondsLeft = totalSecondsForMode(mode);
+  focusSecondAccumulator = 0;
+  setPetMood('idle');
+  renderTimer();
+  renderStats();
+}
+
+function awardFocusMinute() {
+  state.totalFocusedMinutes++;
+  addXP(1);
+  addGold(1);
+}
+
+/* ---------------------------------------------------------------------
+   3. XP / GOLD / LEVELING
+   --------------------------------------------------------------------- */
+function addXP(amount) {
+  state.xp += amount;
+  while (state.xp >= state.xpToNextLevel) {
+    state.xp -= state.xpToNextLevel;
+    state.level++;
+    state.xpToNextLevel = state.level * 100;
+    showLevelUpModal(state.level);
+  }
+  saveState();
+  renderHeader();
+}
+
+function deductXP(amount) {
+  state.xp = Math.max(0, state.xp - amount);
+  saveState();
+  renderHeader();
+}
+
+function addGold(amount) {
+  state.gold = Math.max(0, state.gold + amount);
+  saveState();
+  renderHeader(true);
+}
+
+function renderHeader(flashGold = false) {
+  document.getElementById('levelBadge').textContent = state.level;
+  document.getElementById('goldCount').textContent = state.gold;
+  document.getElementById('streakCount').textContent = state.currentStreak;
+
+  const pct = Math.min(100, (state.xp / state.xpToNextLevel) * 100);
+  document.getElementById('xpBar').style.width = pct + '%';
+  document.getElementById('xpBarMobile').style.width = pct + '%';
+  const label = `${state.xp}/${state.xpToNextLevel}`;
+  document.getElementById('xpLabel').textContent = label;
+  document.getElementById('xpLabelMobile').textContent = label;
+
+  if (flashGold) {
+    const g = document.getElementById('goldCount');
+    g.classList.remove('flash-gain');
+    void g.offsetWidth; // restart animation
+    g.classList.add('flash-gain');
+  }
+
+  renderShop();
+  renderCloset();
+}
+
+function showLevelUpModal(level) {
+  document.getElementById('levelUpNumber').textContent = level;
+  openModal('levelUpModal');
+}
+
+/* ---------------------------------------------------------------------
+   4. HARDCORE MODE — Visibility API watchdog
+   --------------------------------------------------------------------- */
+function setHardcore(enabled) {
+  state.settings.hardcoreMode = enabled;
+  document.getElementById('hardcoreToggle').checked = enabled;
+  document.getElementById('hardcoreToggleSettings').checked = enabled;
+  saveState();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.settings.hardcoreMode && isRunning && mode === 'focus') {
+    triggerHardcoreViolation();
+  }
+});
+
+function triggerHardcoreViolation() {
+  pauseTimer();
+  playBuzzer();
+  addGold(-10);
+  deductXP(5);
+  state.currentStreak = 0;
+  saveState();
+  setPetMood('sad');
+  renderStats();
+  openModal('hardcoreModal');
+  // Buddy recovers its mood a little while after you return.
+  setTimeout(() => { if (!isRunning) setPetMood('idle'); }, 4000);
+}
+
+/* ---------------------------------------------------------------------
+   5. DESK BUDDY — mood + blinking
+   --------------------------------------------------------------------- */
+function setPetMood(newMood) {
+  const petGroup = document.getElementById('petGroup');
+  petGroup.dataset.mood = newMood;
+  const labels = { idle: 'resting', studying: 'focused!', sad: 'heartbroken' };
+  const colors = { idle: 'text-violet border-violet/20', studying: 'text-emerald-400 border-emerald-400/20', sad: 'text-rose border-rose/20' };
+  const labelEl = document.getElementById('petMoodLabel');
+  labelEl.textContent = labels[newMood] || newMood;
+  labelEl.className = 'text-xs font-mono px-2 py-1 rounded-full bg-panel2 border ' + colors[newMood];
+}
+
+// Occasionally blink while awake, for a bit of life.
+setInterval(() => {
+  const petGroup = document.getElementById('petGroup');
+  if (petGroup.dataset.mood === 'studying') {
+    petGroup.classList.add('blinking');
+    setTimeout(() => petGroup.classList.remove('blinking'), 160);
+  }
+}, 3200);
+
+/* ---------------------------------------------------------------------
+   6. AUDIO — Web Audio API synth chime & buzzer (no external assets)
+   --------------------------------------------------------------------- */
+let audioCtx = null;
+function initAudioIfNeeded() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTone(freq, start, duration, type = 'sine', gainPeak = 0.18) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0, audioCtx.currentTime + start);
+  gain.gain.linearRampToValueAtTime(gainPeak, audioCtx.currentTime + start + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + start + duration);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(audioCtx.currentTime + start);
+  osc.stop(audioCtx.currentTime + start + duration + 0.05);
+}
+
+function playChime() {
+  initAudioIfNeeded();
+  // Gentle ascending three-note chime.
+  playTone(523.25, 0,   0.35, 'sine', 0.16);
+  playTone(659.25, 0.15, 0.35, 'sine', 0.16);
+  playTone(783.99, 0.3,  0.5,  'sine', 0.18);
+}
+
+function playBuzzer() {
+  initAudioIfNeeded();
+  // Harsh short buzzer for hardcore violations.
+  playTone(140, 0,    0.18, 'sawtooth', 0.22);
+  playTone(110, 0.2,  0.18, 'sawtooth', 0.22);
+  playTone(90,  0.4,  0.25, 'sawtooth', 0.22);
+}
+
+/* ---------------------------------------------------------------------
+   7. SHOP & CLOSET
+   --------------------------------------------------------------------- */
+function renderShop() {
+  const grid = document.getElementById('shopGrid');
+  grid.innerHTML = SHOP_ITEMS.map(item => {
+    const inv = state.inventory[item.id];
+    const owned = inv.owned;
+    const canAfford = state.gold >= item.cost;
+    return `
+      <div class="item-card bg-panel2 border border-white/5 rounded-xl p-4 flex flex-col items-center text-center">
+        <div class="w-14 h-14 rounded-full bg-gradient-to-br from-indigo/30 to-violet/30 flex items-center justify-center mb-3 border border-white/10">
+          <i class="fa-solid ${item.icon} text-xl text-violet"></i>
+        </div>
+        <p class="font-medium text-sm mb-0.5">${item.name}</p>
+        <p class="text-xs text-gold font-mono mb-3"><i class="fa-solid fa-coins mr-1"></i>${item.cost}</p>
+        ${owned
+          ? `<span class="text-xs px-3 py-1.5 rounded-lg bg-emerald-400/10 text-emerald-400 border border-emerald-400/20 w-full">Owned</span>`
+          : `<button onclick="buyItem('${item.id}')" ${canAfford ? '' : 'disabled'}
+               class="text-xs px-3 py-1.5 rounded-lg w-full font-medium transition ${canAfford ? 'bg-gradient-to-br from-indigo to-violet hover:brightness-110' : 'bg-white/5 text-mist cursor-not-allowed'}">
+               ${canAfford ? 'Buy' : 'Not enough gold'}
+             </button>`}
+      </div>`;
+  }).join('');
+}
+
+function buyItem(id) {
+  const item = SHOP_ITEMS.find(i => i.id === id);
+  const inv = state.inventory[id];
+  if (!item || inv.owned) return;
+  if (state.gold < item.cost) { showToast("You can't afford that yet."); return; }
+  state.gold -= item.cost;
+  inv.owned = true;
+  saveState();
+  showToast(`Purchased ${item.name}!`);
+  renderHeader();
+  renderCloset();
+}
+
+function renderCloset() {
+  const grid = document.getElementById('closetGrid');
+  const owned = SHOP_ITEMS.filter(i => state.inventory[i.id].owned);
+  document.getElementById('closetEmpty').classList.toggle('hidden', owned.length > 0);
+  grid.innerHTML = owned.map(item => {
+    const inv = state.inventory[item.id];
+    return `
+      <div class="item-card bg-panel2 border border-white/5 rounded-xl p-4 flex flex-col items-center text-center">
+        <div class="w-14 h-14 rounded-full bg-gradient-to-br from-indigo/30 to-violet/30 flex items-center justify-center mb-3 border border-white/10">
+          <i class="fa-solid ${item.icon} text-xl text-violet"></i>
+        </div>
+        <p class="font-medium text-sm mb-3">${item.name}</p>
+        <button onclick="toggleEquip('${item.id}')"
+          class="text-xs px-3 py-1.5 rounded-lg w-full font-medium transition ${inv.equipped ? 'bg-emerald-400/15 text-emerald-400 border border-emerald-400/30' : 'bg-white/5 text-mist hover:bg-white/10'}">
+          <i class="fa-solid ${inv.equipped ? 'fa-check' : 'fa-plus'} mr-1"></i>${inv.equipped ? 'Equipped' : 'Equip'}
+        </button>
+      </div>`;
+  }).join('');
+}
+
+function toggleEquip(id) {
+  const inv = state.inventory[id];
+  inv.equipped = !inv.equipped;
+  saveState();
+  renderCloset();
+  updateAccessories();
+}
+
+function updateAccessories() {
+  SHOP_ITEMS.forEach(item => {
+    const el = document.getElementById('acc-' + item.id);
+    if (el) el.style.display = state.inventory[item.id].equipped ? 'block' : 'none';
+  });
+}
+
+/* ---------------------------------------------------------------------
+   8. STATS & ACHIEVEMENTS
+   --------------------------------------------------------------------- */
+function renderStats() {
+  document.getElementById('statLevel').textContent = state.level;
+  document.getElementById('statMinutes').textContent = state.totalFocusedMinutes;
+  document.getElementById('statStreak').textContent = state.currentStreak;
+  document.getElementById('statSessions').textContent = state.sessionsCompleted;
+
+  const grid = document.getElementById('achievementsGrid');
+  grid.innerHTML = ACHIEVEMENTS.map(a => {
+    const unlocked = a.check(state);
+    return `
+      <div class="flex items-center gap-3 rounded-xl p-3 border ${unlocked ? 'bg-violet/10 border-violet/30' : 'bg-panel2 border-white/5 opacity-50'}">
+        <div class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${unlocked ? 'bg-gradient-to-br from-indigo to-violet' : 'bg-white/5'}">
+          <i class="fa-solid ${a.icon} ${unlocked ? 'text-white' : 'text-mist'} text-sm"></i>
+        </div>
+        <div>
+          <p class="text-sm font-medium">${a.name}</p>
+          <p class="text-[11px] text-mist">${a.desc}</p>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+/* ---------------------------------------------------------------------
+   9. SETTINGS
+   --------------------------------------------------------------------- */
+function updateDurations() {
+  const f = Math.max(1, Math.min(120, parseInt(document.getElementById('focusMinutesInput').value) || 25));
+  const b = Math.max(1, Math.min(60, parseInt(document.getElementById('breakMinutesInput').value) || 5));
+  state.settings.focusMinutes = f;
+  state.settings.breakMinutes = b;
+  saveState();
+  if (!isRunning) {
+    secondsLeft = totalSecondsForMode(mode);
+    renderTimer();
+  }
+  showToast('Durations updated');
+}
+
+function confirmResetProgress() {
+  if (confirm('This will erase all Focus-Flow progress on this device. Continue?')) {
+    localStorage.removeItem(STORAGE_KEY);
+    state = defaultState();
+    mode = 'focus';
+    pauseTimer();
+    secondsLeft = totalSecondsForMode(mode);
+    focusSecondAccumulator = 0;
+    hydrateSettingsUI();
+    renderHeader();
+    renderStats();
+    updateAccessories();
+    setPetMood('idle');
+    renderTimer();
+    showToast('Progress reset');
+  }
+}
+
+/* ---------------------------------------------------------------------
+   10. TABS / MODALS / TOAST
+   --------------------------------------------------------------------- */
+function switchTab(tab) {
+  ['shop', 'closet', 'stats', 'settings'].forEach(t => {
+    document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+    const btn = document.querySelector(`.tab-btn[data-tab="${t}"]`);
+    btn.classList.toggle('active', t === tab);
+  });
+  if (tab === 'stats') renderStats();
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+function closeModal(id) {
+  const el = document.getElementById(id);
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+let toastTimeout = null;
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  document.getElementById('toastMsg').textContent = msg;
+  toast.style.opacity = '1';
+  toast.style.transform = 'translate(-50%, -6px)';
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translate(-50%, 0)';
+  }, 2400);
+}
+
+/* ---------------------------------------------------------------------
+   11. DEV PANEL
+   --------------------------------------------------------------------- */
+function toggleDevPanel() {
+  document.getElementById('devPanel').classList.toggle('hidden');
+}
+function devAddGold() { addGold(50); showToast('+50 Gold (dev)'); }
+function devAddXP() { addXP(50); showToast('+50 XP (dev)'); }
+function devFastForward() {
+  if (!isRunning) startTimer();
+  secondsLeft = Math.min(secondsLeft, 3);
+  renderTimer();
+  showToast('Fast-forwarding session (dev)');
+}
+
+/* ---------------------------------------------------------------------
+   12. INIT
+   --------------------------------------------------------------------- */
+function hydrateSettingsUI() {
+  document.getElementById('focusMinutesInput').value = state.settings.focusMinutes;
+  document.getElementById('breakMinutesInput').value = state.settings.breakMinutes;
+  document.getElementById('hardcoreToggle').checked = state.settings.hardcoreMode;
+  document.getElementById('hardcoreToggleSettings').checked = state.settings.hardcoreMode;
+}
+
+function init() {
+  hydrateSettingsUI();
+  secondsLeft = totalSecondsForMode(mode);
+  renderHeader();
+  renderStats();
+  renderTimer();
+  updateAccessories();
+  setPetMood('idle');
+}
+
+init();
+</script>
+</body>
+</html>
